@@ -1,0 +1,11 @@
+case,name,email,phone,property,budget,timeline,message,expected_result
+1_normal,Sarah Mitchell,sarah.test@example.com,713-555-0101,"3-bed in Katy, Houston","$420,000",60 days,Can we tour this weekend?,AI reply sent; lead in Sheet status=replied; hot-lead alert (weekend/tour)
+2_normal_austin,James Carter,james.test@example.com,512-555-0102,"Condo in Downtown Austin","$350,000",3 months,Is parking included?,AI reply sent without inventing parking fact; Sheet row added
+3_hot_preapproved,Maria Lopez,maria.test@example.com,214-555-0103,"4-bed in Plano, Dallas","$550,000",this week,We are pre-approved and want a showing today,Hot alert to realtor immediately; AI reply sent
+4_duplicate,Sarah Mitchell,sarah.test@example.com,713-555-0101,"3-bed in Katy, Houston","$420,000",60 days,Can we tour this weekend?,Duplicate detected by email+property; NO second reply sent
+5_invalid_email,Bad Email,not-an-email,000,"House in Houston","$300,000",soon,Hello,Validation fails; error alert to owner; no reply; no Sheet row
+6_missing_property,No Property,noprop.test@example.com,713-555-0106,,"$300,000",soon,Hello,Validation fails (missing property); error alert to owner
+7_opt_out,Opt Out Lead,optout.test@example.com,713-555-0107,"Townhome in Sugar Land","$380,000",2 months,Please send details,First reply sent; then lead replies STOP -> status=opted_out; Day2/Day5 follow-ups do NOT send
+8_lead_replies,Reply Lead,reply.test@example.com,713-555-0108,"Ranch home in Fort Worth","$475,000",45 days,What are HOA fees?,First reply sent; lead replies normally -> status=lead_replied; follow-ups stop; realtor alerted
+9_no_reply_followup,Silent Lead,silent.test@example.com,713-555-0109,"Duplex in San Antonio","$320,000",6 months,Just browsing,Reply sent; no response; Day2 and Day5 follow-ups send (test with Wait shortened)
+10_empty_message,Quiet Lead,quiet.test@example.com,,"Lot in El Paso","$120,000",,,Reply still generated from property/budget; Sheet row added; no crash on empty fields

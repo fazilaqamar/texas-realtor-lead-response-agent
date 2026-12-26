@@ -1,0 +1,1021 @@
+{
+  "name": "Texas Realtor Lead Response Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "texas-realtor-lead",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "643973d7-dd49-447c-8205-9fe6f311ba79",
+      "name": "1. Form Inquiry Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "dd580d81-e4d4-48ad-8b2d-7e3e5cdb51be"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || $input.first().json;\nconst lead = {\n  name: (b.name||'').toString().trim(),\n  email: (b.email||'').toString().trim().toLowerCase(),\n  phone: (b.phone||'').toString().trim(),\n  property: (b.property||'').toString().trim(),\n  budget: (b.budget||'').toString().trim(),\n  timeline: (b.timeline||'').toString().trim(),\n  message: (b.message||'').toString().trim(),\n  received_at: new Date().toISOString(),\n  status: 'new',\n  dedupe_key: ''\n};\nlead.dedupe_key = lead.email + '|' + lead.property.toLowerCase();\nconst emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lead.email);\nlead.valid = emailOk && lead.name.length > 0 && lead.property.length > 0;\nlead.invalid_reason = !emailOk ? 'invalid email' : (!lead.name ? 'missing name' : (!lead.property ? 'missing property' : ''));\nconst hot = /today|asap|this week|weekend|tour|showing|pre-?approved|cash/i.test(lead.message + ' ' + lead.timeline);\nlead.hot = hot;\nreturn [{ json: lead }];"
+      },
+      "id": "a68bff6c-a57f-414f-899f-8010cfc3c825",
+      "name": "2. Validate & Clean Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6f5bcec2-5459-4abc-9f3e-a59fa4d37b4a",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bda7d1b1-58d7-4765-992e-2b80fca552f3",
+      "name": "3. Valid Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "lookupColumn": "dedupe_key",
+        "lookupValue": "={{ $json.dedupe_key }}",
+        "options": {}
+      },
+      "id": "ea5c5c48-e87f-4b83-894f-972fe0b29b7a",
+      "name": "4. Look Up Existing Lead (Dedupe)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "5f91f12e-1c8e-4165-86ab-0978d57a2da7",
+              "leftValue": "={{ $json.dedupe_key }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b048a66d-7205-4fc0-9543-54b7f93714b2",
+      "name": "5. Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ...$input.first().json, action: 'duplicate_skipped', note: 'Same email+property already in sheet. No second reply sent.' } }];"
+      },
+      "id": "82167fd9-8389-4c94-93b6-638dfacf525e",
+      "name": "6. Mark Duplicate (No Second Reply)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const l = $('2. Validate & Clean Lead').first().json;\nconst system = `You are the assistant for a Texas realtor. Write a warm, professional, personalised email reply to a property inquiry.\nRules: use the lead's first name; reference the exact property, budget and timeline if given; answer their question if possible without inventing listing facts (never invent price, beds, availability); offer two tour time options (next Saturday 11 AM and Sunday 2 PM) and ask which suits; offer to send similar homes; keep under 150 words; sign off as the realtor's team; add one line: Reply STOP to opt out. Output ONLY the email body, no subject, no markdown.`;\nconst user = `Lead name: ${l.name}\\nProperty: ${l.property}\\nBudget: ${l.budget || 'not stated'}\\nTimeline: ${l.timeline || 'not stated'}\\nTheir message: ${l.message || '(none)'}`;\nreturn [{ json: { ...l, system_prompt: system, user_prompt: user } }];"
+      },
+      "id": "32e27a71-36ea-4d17-994a-fe20baf4e7ed",
+      "name": "7. Build Reply Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.system_prompt }}\\n\\n{{ $json.user_prompt }}",
+        "batching": {}
+      },
+      "id": "6a0d4af2-3716-463d-ba3a-f6153d726e09",
+      "name": "8. Gemini Generate Reply",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        1440,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.0-flash",
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "id": "5d68ad6d-b149-4f5b-85f5-1eabd36abb60",
+      "name": "8a. Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        520
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "REPLACE_GEMINI_CREDENTIAL_ID",
+          "name": "Google Gemini (add API key)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $('2. Validate & Clean Lead').first().json;\nconst aiText = ($input.first().json.text || $input.first().json.response || '').toString().trim();\nconst fallback = `Hi ${lead.name.split(' ')[0]},\\n\\nThanks for your interest in ${lead.property}. I'd love to help you see it in person. Would Saturday at 11 AM or Sunday at 2 PM work for a tour? I can also send similar homes in your budget.\\n\\nReply STOP to opt out.`;\nreturn [{ json: { ...lead, reply_subject: `Re: Your inquiry about ${lead.property}`, reply_body: aiText || fallback, ai_used: !!aiText } }];"
+      },
+      "id": "3c888d1a-afac-4059-b9cb-de78022dbd2b",
+      "name": "9. Prepare Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.reply_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.reply_body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0aef6f96-93ac-4931-a6b8-b69ef7b37ddf",
+      "name": "10. Gmail Send Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        320
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "received_at": "={{ $('2. Validate & Clean Lead').first().json.received_at }}",
+            "name": "={{ $('2. Validate & Clean Lead').first().json.name }}",
+            "email": "={{ $('2. Validate & Clean Lead').first().json.email }}",
+            "phone": "={{ $('2. Validate & Clean Lead').first().json.phone }}",
+            "property": "={{ $('2. Validate & Clean Lead').first().json.property }}",
+            "budget": "={{ $('2. Validate & Clean Lead').first().json.budget }}",
+            "timeline": "={{ $('2. Validate & Clean Lead').first().json.timeline }}",
+            "message": "={{ $('2. Validate & Clean Lead').first().json.message }}",
+            "dedupe_key": "={{ $('2. Validate & Clean Lead').first().json.dedupe_key }}",
+            "status": "replied",
+            "hot": "={{ $('2. Validate & Clean Lead').first().json.hot }}",
+            "followup_stage": "0",
+            "last_contact_at": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "5dbb142c-0a11-44bf-98f1-1de152269c45",
+      "name": "11. Sheets Append Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        320
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets (connect your account)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d1c0f740-14f8-49e5-8248-7683a202c294",
+              "leftValue": "={{ $('2. Validate & Clean Lead').first().json.hot }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2b9a4a3b-661b-492d-af92-fbd032c9966c",
+      "name": "12. Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_REALTOR_EMAIL",
+        "subject": "=HOT LEAD: {{ $('2. Validate & Clean Lead').first().json.name }} - {{ $('2. Validate & Clean Lead').first().json.property }}",
+        "emailType": "text",
+        "message": "=New hot lead replied to automatically.\\n\\nName: {{ $('2. Validate & Clean Lead').first().json.name }}\\nEmail: {{ $('2. Validate & Clean Lead').first().json.email }}\\nPhone: {{ $('2. Validate & Clean Lead').first().json.phone }}\\nProperty: {{ $('2. Validate & Clean Lead').first().json.property }}\\nBudget: {{ $('2. Validate & Clean Lead').first().json.budget }}\\nTimeline: {{ $('2. Validate & Clean Lead').first().json.timeline }}\\nMessage: {{ $('2. Validate & Clean Lead').first().json.message }}\\n\\nFull details are in the Leads sheet.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "473ef9b0-b964-49dd-98a0-826783b661a8",
+      "name": "13. Hot-Lead Alert to Realtor",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2640,
+        200
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "days"
+      },
+      "id": "0727ef3e-233f-4b2b-b3dc-a3e6e9c9f6c0",
+      "name": "14. Wait 2 Days",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "lookupColumn": "dedupe_key",
+        "lookupValue": "={{ $('2. Validate & Clean Lead').first().json.dedupe_key }}",
+        "options": {}
+      },
+      "id": "d093d952-38ff-471f-9416-c9e4c1535323",
+      "name": "15. Check Status Before Day-2 Follow-up",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2880,
+        420
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "e721d3ce-8dc8-437f-81ca-6c6819a0dcf0",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "replied",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3a753d12-73a3-4c20-9cdc-64b9ac39039d",
+      "name": "16. Still No Reply / Not Opted Out?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('2. Validate & Clean Lead').first().json.email }}",
+        "subject": "=Still interested in {{ $('2. Validate & Clean Lead').first().json.property }}?",
+        "emailType": "text",
+        "message": "=Hi {{ $('2. Validate & Clean Lead').first().json.name.split(' ')[0] }},\\n\\nJust checking in on {{ $('2. Validate & Clean Lead').first().json.property }}. Happy to arrange a tour this weekend, or send similar homes if this one is not the right fit.\\n\\nReply STOP to opt out.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "09413f3f-a315-4630-974b-74e1944f92e8",
+      "name": "17. Gmail Day-2 Follow-up",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3360,
+        320
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "amount": 3,
+        "unit": "days"
+      },
+      "id": "675de0fc-555a-45a3-927b-bc69df6f733e",
+      "name": "18. Wait 3 More Days (Day 5)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "lookupColumn": "dedupe_key",
+        "lookupValue": "={{ $('2. Validate & Clean Lead').first().json.dedupe_key }}",
+        "options": {}
+      },
+      "id": "ded19cab-d15a-4548-b831-0ca44362cbac",
+      "name": "19. Check Status Before Day-5 Follow-up",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3840,
+        420
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "d490a0f3-21d3-4205-bb36-8f3b266970b1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "replied",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "71eb8880-bcea-4487-ab1c-74c22cf7e943",
+      "name": "20. Still No Reply / Not Opted Out? (Day 5)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4080,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('2. Validate & Clean Lead').first().json.email }}",
+        "subject": "=Closing the loop on {{ $('2. Validate & Clean Lead').first().json.property }}",
+        "emailType": "text",
+        "message": "=Hi {{ $('2. Validate & Clean Lead').first().json.name.split(' ')[0] }},\\n\\nI will close the loop here so I do not fill your inbox. If you would still like a tour or similar homes, just reply and I will set it up.\\n\\nReply STOP to opt out.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0d985c7a-99e6-4765-9734-30e825a30760",
+      "name": "21. Gmail Day-5 Follow-up (Final)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4320,
+        320
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": true,
+        "filters": {},
+        "options": {}
+      },
+      "id": "084ff8be-6ea7-4e3e-adae-a5d3db467a1a",
+      "name": "R1. Gmail Reply Watcher",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        760
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $input.first().json;\nconst from = (m.from?.value?.[0]?.address || m.from || '').toString().toLowerCase();\nconst text = ((m.subject||'') + ' ' + (m.snippet||'') + ' ' + (m.text||'')).toLowerCase();\nconst optOut = /\\bstop\\b|unsubscribe|opt.?out|remove me/.test(text);\nreturn [{ json: { email: from, status: optOut ? 'opted_out' : 'lead_replied', subject: m.subject || '' } }];"
+      },
+      "id": "cbe5b342-d7fb-4c76-b230-32c3bb9d0445",
+      "name": "R2. Classify Reply / Opt-Out",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}"
+          },
+          "matchingColumns": [
+            "email"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "37a772c8-27ce-44c5-8cef-f01162f58b1c",
+      "name": "R3. Update Sheet Status (Stops Follow-ups)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        760
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_REALTOR_EMAIL",
+        "subject": "=Lead replied: {{ $json.email }} ({{ $json.status }})",
+        "emailType": "text",
+        "message": "=A lead replied and follow-ups have been stopped automatically.\\n\\nEmail: {{ $json.email }}\\nStatus: {{ $json.status }}\\nSubject: {{ $json.subject }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "12292180-4319-4e50-93cb-3fb6b364d7d0",
+      "name": "R4. Alert Realtor: Lead Replied",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        760
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_OWNER_EMAIL",
+        "subject": "=ALERT: Texas Realtor Agent error / invalid lead",
+        "emailType": "text",
+        "message": "=The Texas Realtor Lead Response Agent hit an error or received an invalid lead. Check the n8n execution log.\\n\\nDetails: {{ JSON.stringify($json) }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9fdc1ef1-fb1b-4f67-bc11-2006ea5be2de",
+      "name": "E1. Error Alert to Owner",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        640
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail (connect your account)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Texas Realtor Lead Response Agent\\n1. Connect credentials: Gmail, Google Sheets, Google Gemini (replace placeholders).\\n2. Replace REPLACE_GOOGLE_SHEET_ID with your Sheet ID and REPLACE_WITH_REALTOR_EMAIL with realtor email.\\n3. Sheet tab must be named **Leads** with headers from setup-guide.md.\\n4. Copy Production Webhook URL into the website form.\\n5. Test with test-leads.csv before go-live.\\n\\nBuilt for Fazila Qamar. Demo/sample system until live-tested.",
+        "height": 220,
+        "width": 420
+      },
+      "id": "a1c53852-92bc-4579-a50d-7d6de5f4d8d5",
+      "name": "Sticky Note - Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "1. Form Inquiry Webhook": {
+      "main": [
+        [
+          {
+            "node": "2. Validate & Clean Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Validate & Clean Lead": {
+      "main": [
+        [
+          {
+            "node": "3. Valid Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Valid Lead?": {
+      "main": [
+        [
+          {
+            "node": "4. Look Up Existing Lead (Dedupe)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E1. Error Alert to Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Look Up Existing Lead (Dedupe)": {
+      "main": [
+        [
+          {
+            "node": "5. Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "6. Mark Duplicate (No Second Reply)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7. Build Reply Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Build Reply Prompt": {
+      "main": [
+        [
+          {
+            "node": "8. Gemini Generate Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8a. Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "8. Gemini Generate Reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Gemini Generate Reply": {
+      "main": [
+        [
+          {
+            "node": "9. Prepare Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Prepare Email": {
+      "main": [
+        [
+          {
+            "node": "10. Gmail Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10. Gmail Send Reply": {
+      "main": [
+        [
+          {
+            "node": "11. Sheets Append Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E1. Error Alert to Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11. Sheets Append Lead": {
+      "main": [
+        [
+          {
+            "node": "12. Hot Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E1. Error Alert to Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12. Hot Lead?": {
+      "main": [
+        [
+          {
+            "node": "13. Hot-Lead Alert to Realtor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "14. Wait 2 Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13. Hot-Lead Alert to Realtor": {
+      "main": [
+        [
+          {
+            "node": "14. Wait 2 Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14. Wait 2 Days": {
+      "main": [
+        [
+          {
+            "node": "15. Check Status Before Day-2 Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "15. Check Status Before Day-2 Follow-up": {
+      "main": [
+        [
+          {
+            "node": "16. Still No Reply / Not Opted Out?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "16. Still No Reply / Not Opted Out?": {
+      "main": [
+        [
+          {
+            "node": "17. Gmail Day-2 Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "17. Gmail Day-2 Follow-up": {
+      "main": [
+        [
+          {
+            "node": "18. Wait 3 More Days (Day 5)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "E1. Error Alert to Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18. Wait 3 More Days (Day 5)": {
+      "main": [
+        [
+          {
+            "node": "19. Check Status Before Day-5 Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "19. Check Status Before Day-5 Follow-up": {
+      "main": [
+        [
+          {
+            "node": "20. Still No Reply / Not Opted Out? (Day 5)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "20. Still No Reply / Not Opted Out? (Day 5)": {
+      "main": [
+        [
+          {
+            "node": "21. Gmail Day-5 Follow-up (Final)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "21. Gmail Day-5 Follow-up (Final)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "E1. Error Alert to Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R1. Gmail Reply Watcher": {
+      "main": [
+        [
+          {
+            "node": "R2. Classify Reply / Opt-Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R2. Classify Reply / Opt-Out": {
+      "main": [
+        [
+          {
+            "node": "R3. Update Sheet Status (Stops Follow-ups)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R3. Update Sheet Status (Stops Follow-ups)": {
+      "main": [
+        [
+          {
+            "node": "R4. Alert Realtor: Lead Replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "America/Chicago"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
